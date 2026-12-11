@@ -12,6 +12,7 @@ from vipe.config import (
     FrameDirStreamListConfig,
     PanoramaPipelineConfig,
     RawMP4StreamListConfig,
+    ViPE4DPipelineConfig,
     ViPEConfig,
     parse_typed_config,
 )
@@ -40,6 +41,7 @@ def _base_overrides(tmp_path: Path, pipeline: str = "default") -> list[str]:
         ("static_vda", DefaultPipelineConfig),
         ("wide_angle", DefaultPipelineConfig),
         ("panorama", PanoramaPipelineConfig),
+        ("vipe4d", ViPE4DPipelineConfig),
     ],
 )
 def test_parse_typed_config_pipeline_presets(tmp_path: Path, pipeline: str, pipeline_type: type) -> None:
@@ -153,6 +155,23 @@ def test_auto_fused_ba_resolves_for_default_pipeline(tmp_path: Path, overrides: 
     assert fused is expected
     # "auto" must normalize to a concrete bool that survives the DictConfig round-trip.
     assert config.pipeline.to_dictconfig().slam.ba.fused is expected
+
+
+def test_intrinsics_prior_requires_fused_ba(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="intrinsics_prior requires the fused bundle adjustment"):
+        parse_typed_config(
+            "default",
+            [*_base_overrides(tmp_path, pipeline="vipe4d"), "pipeline.slam.ba.robust_kernel=huber"],
+        )
+
+
+def test_vipe4d_prior_is_selected_by_name(tmp_path: Path) -> None:
+    overrides = [*_base_overrides(tmp_path, pipeline="vipe4d"), "pipeline.prior.pi4.python=/envs/pi4/bin/python"]
+    prior = parse_typed_config("default", overrides).pipeline.to_dictconfig().prior
+
+    assert prior.model == "pi4"
+    assert prior.cache_dir is None
+    assert prior.pi4.python == "/envs/pi4/bin/python"
 
 
 def test_default_config_ships_auto_fused_ba(tmp_path: Path) -> None:

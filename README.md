@@ -18,6 +18,17 @@ ViPE estimates camera intrinsics, camera motion, and dense near-metric depth map
 </p>
 
 ## News
+- **2026/12**: 🚀🚀🚀 Released **ViPE4D** (`vipe4d` pipeline): camera poses, intrinsics, depth and point tracks from a feed-forward 4D prior and dense bundle adjustment. The prior is selected with `pipeline.prior.model`. [Pi4](https://github.com/yyfz/Pi4) (`pi4`) is now supported. We summarize the pose and tracking results here:
+
+  | Pose ATE (cm) / RPEt (cm) / RPEr (deg)| ViPE | Pi4 | ViPE4D |
+  |---|---:|---:|---:|
+  | Sintel | 5.23 / 2.56 / 0.218 | 3.14 / 1.64 / 0.250 | **2.16** / **0.95** / **0.164** |
+  | Wild-SLAM MoCap | 2.27 / 0.17 / 0.259 | 1.19 / 0.50 / 0.263 | **0.37** / **0.15** / **0.258** |
+
+  | 3D tracking APD / AJ / EPE (cm)| Pi4 | ViPE4D |
+  |---|---:|---:|
+  | ADT | 74.59 / 66.90 / 5.72 | **77.11 / 69.33** / **5.05** |
+  | PStudio | 63.33 / 54.85 / 11.33 | **65.26 / 56.75** / **8.80** |
 
 - **2026/11**: Add support to run [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) for both ViPE and ViPE-Long. The inference speed is around 16 FPS for Depth Pro L and 14 FPS for Depth Pro H+, compared with 12 FPS for MoGe-2. We summarize the pose results here:
 
@@ -66,6 +77,47 @@ uv run vipe infer YOUR_LONG_VIDEO.mp4 -p pose_only_long -o vipe_results/
 # loaded model instance, writing each video's trajectory to vipe_results/pose/<name>.npz
 uv run vipe infer YOUR_VIDEO_FOLDER/ -p pose_only_long -o vipe_results/
 ```
+
+## ViPE4D
+
+ViPE4D now estimates camera poses, intrinsics, depth and point tracks of scenes. A feed-forward 4D prior provides depth, a dynamic mask, initial cameras and point tracks; ViPE4D then refines the cameras and the point tracks. Buiding on the 4D prior, we utilize dense bundle adjustment to optimize the pose. As for the point tracks, we refine the dynamic tracks in depth along the viewing ray with local rigidity and temporal smoothness and we fuse the static tracks into a single world point from all visible frames.
+
+```bash
+python run.py pipeline=vipe4d streams.base_path=YOUR_VIDEO.mp4 \
+    pipeline.output.path=vipe_results/vipe4d
+# -> vipe_results/vipe4d/{pose,intrinsics,depth,mask,track}/YOUR_VIDEO.*
+```
+
+`pose` and `intrinsics` are the bundle-adjusted cameras, with the translation on the scale of the prior's depth. `depth` and `mask` is the depth and the dynamic mask.
+`track/<name>.npz` holds `tracks_3d` (frames x points x 3, world frame, NaN where the prior has no 3D point), `tracks_2d` and `visibility` for a grid of points of the first frame.
+
+### 4D priors
+
+The prior is selected by name with `pipeline.prior.model`. [Pi4](https://github.com/yyfz/Pi4) (`pi4`) is now the default prior:
+
+```bash
+python run.py pipeline=vipe4d streams.base_path=YOUR_VIDEO.mp4 \
+    pipeline.prior.model=pi4 \
+    pipeline.output.path=vipe_results/vipe4d
+```
+
+Pi4 runs in its own Python environment. Install its source and requirements separately and point ViPE to them
+with the variables below or with `pipeline.prior.pi4.{root,python,weights}`:
+
+| weight | setting | default |
+| --- | --- | --- |
+| Pi4 (ViPE4D) | `PI4_CHECKPOINT` | https://huggingface.co/yyfz233/Pi4 |
+
+```bash
+PI4_ROOT=/path/to/external-tools/Pi4
+git clone https://github.com/yyfz/Pi4.git "$PI4_ROOT"
+git -C "$PI4_ROOT" checkout --detach 32dfbea9ce6268ea17446208a804710df9475c32
+export PI4_ROOT
+export PI4_PYTHON=/path/to/envs/pi4/bin/python
+export PI4_CHECKPOINT=/path/to/checkpoints/pi4/model.safetensors
+```
+
+The external source and weights remain subject to Pi4's [code license](https://github.com/yyfz/Pi4/blob/main/LICENSE) and [model license](https://github.com/yyfz/Pi4/blob/main/LICENSE_MODEL); neither is bundled with ViPE.
 
 ## MetricTrail
 

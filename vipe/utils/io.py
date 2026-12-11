@@ -66,6 +66,10 @@ class ArtifactPath:
         return self.base_path / "flow" / f"{self.artifact_name}.zip"
 
     @property
+    def track_path(self) -> Path:
+        return self.base_path / "track" / f"{self.artifact_name}.npz"
+
+    @property
     def mask_path(self) -> Path:
         return self.base_path / "mask" / f"{self.artifact_name}.zip"
 
@@ -336,6 +340,13 @@ def read_instance_phrases(instance_phrase_path: Path) -> dict[int, str]:
             idx, phrase = line.split(":")
             instance_phrases[int(idx)] = phrase.strip()
     return instance_phrases
+
+
+def save_track_artifacts(
+    out_path: ArtifactPath, tracks_3d: np.ndarray, tracks_2d: np.ndarray, visibility: np.ndarray
+) -> None:
+    out_path.track_path.parent.mkdir(exist_ok=True, parents=True)
+    np.savez(out_path.track_path, tracks_3d=tracks_3d.astype(np.float32), tracks_2d=tracks_2d, visibility=visibility)
 
 
 def save_artifacts(out_path: ArtifactPath, cached_final_stream: VideoStream) -> None:

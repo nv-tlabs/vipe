@@ -427,6 +427,8 @@ class FactorGraph:
                 optimize_rig_rotation=optimize_rig_rotation,
                 verbose=solver_verbose,
             )
+            if optimize_intrinsics and self.buffer.ba_config.get("intrinsics_prior") is not None:
+                self.buffer.intrinsics_prior_step(target, weight, self.damping, self.ii, self.jj, 1, t)
 
     def add_neighborhood_factors(self, t0, t1, r: int = 3):
         """

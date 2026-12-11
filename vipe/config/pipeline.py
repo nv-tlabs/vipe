@@ -173,6 +173,57 @@ class PoseOnlyLongPipelineConfig(BaseConfigSchema):
         return self
 
 
+class Pi4PriorConfig(BaseConfigSchema):
+    """Options of the Pi4 prior, which runs once per video in its own Python environment."""
+
+    python: str | None = Field(
+        default=None, description="Python executable of the Pi4 environment. Defaults to PI4_PYTHON."
+    )
+    root: str | None = Field(default=None, description="Path to the Pi4 checkout. Defaults to PI4_ROOT.")
+    weights: str | None = Field(
+        default=None, description="Pi4 checkpoint path or model id. Defaults to PI4_CHECKPOINT."
+    )
+
+
+class PriorConfig(BaseConfigSchema):
+    """Feed-forward 4D prior of the ViPE4D pipeline."""
+
+    model: str = Field(description="4D prior that provides depth, dynamic mask, cameras and tracks. Supported: pi4.")
+    cache_dir: str | None = Field(
+        default=None,
+        description="Directory of the prior's cached outputs, one child per video. Defaults to <output.path>/<model>.",
+    )
+    image_size: int = Field(
+        default=512,
+        ge=16,
+        description="Longer image side, in pixels, at which the prior runs. Larger videos are downscaled to it first.",
+    )
+    query_stride: int = Field(
+        default=16, ge=1, description="Pixel stride of the first-frame grid whose points are tracked."
+    )
+    pi4: Pi4PriorConfig = Field(description="Options read when model is pi4.")
+
+
+class ViPE4DPipelineConfig(BaseConfigSchema):
+    """Camera poses, intrinsics, depth and 3D point tracks of dynamic scenes from a 4D prior and dense BA."""
+
+    instance: Literal["vipe.pipeline.vipe4d.ViPE4DPipeline"] = Field(
+        description="Implementation class for the ViPE4D pipeline."
+    )
+    prior: PriorConfig = Field(description="4D prior configuration.")
+    slam: SLAMConfig = Field(description="SLAM and bundle-adjustment configuration.")
+    fallback: bool = Field(
+        description="Export the prior's cameras when the bundle-adjusted cameras fail their consistency checks."
+    )
+    tracks: bool = Field(description="Export world-frame 3D point tracks.")
+    output: OutputConfig = Field(description="Output artifact and visualization configuration.")
+
+    @model_validator(mode="after")
+    def normalize_fused_ba(self) -> ViPE4DPipelineConfig:
+        self.slam.ba.fused = self.slam.resolve_fused(single_view=True, pinhole=True)
+        return self
+
+
 class PanoramaPipelineConfig(BaseConfigSchema):
     """Annotation pipeline for 360-degree panorama videos."""
 
@@ -203,6 +254,7 @@ PipelineConfig = Annotated[
     | PoseOnlyPipelineConfig
     | PoseOnlyLongPipelineConfig
     | PanoramaPipelineConfig
+    | ViPE4DPipelineConfig
     | MetricTrailPipelineConfig,
     Field(discriminator="instance"),
 ]

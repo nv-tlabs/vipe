@@ -10,6 +10,20 @@ from pydantic import field_validator
 from vipe.config.base_schema import BaseConfigSchema, Field
 
 
+class IntrinsicsPriorConfig(BaseConfigSchema):
+    """Gaussian prior that keeps optimized intrinsics close to the intrinsics SLAM starts from."""
+
+    sigma_focal: float = Field(gt=0.0, description="Standard deviation of the log focal length.")
+    sigma_center: float = Field(
+        gt=0.0,
+        description="Standard deviation of the principal point, as a fraction of the focal length.",
+    )
+    energy_scale: float = Field(
+        gt=0.0,
+        description="Weight of the bundle-adjustment energy against the prior (inverse residual variance).",
+    )
+
+
 class BAConfig(BaseConfigSchema):
     """Bundle-adjustment solver and robust loss options."""
 
@@ -34,6 +48,11 @@ class BAConfig(BaseConfigSchema):
     intrinsics_damping_scale: float = Field(
         gt=0.0,
         description="Multiplier for damping applied to optimized camera intrinsics.",
+    )
+    intrinsics_prior: IntrinsicsPriorConfig | None = Field(
+        default=None,
+        description="Gaussian prior on the focal length and principal point optimized by the fused bundle "
+        "adjustment, centered on the intrinsics SLAM starts from. Set to null (default) for no prior.",
     )
     robust_kernel: Literal["huber", "tukey", "gnc_tls"] | None = Field(
         description="Robust loss for dense-flow residuals. Set to null for L2 residuals."
@@ -197,12 +216,14 @@ class SLAMConfig(BaseConfigSchema):
         because the view count and camera model live outside the SLAM config.
         """
         fused = self.ba.fused
-        if isinstance(fused, bool):
-            return fused
-        return (
-            single_view
-            and pinhole
-            and self.ba.robust_kernel is None
-            and not self.optimize_rig_rotation
-            and self.sparse_tracks.name == "dummy"
-        )
+        if not isinstance(fused, bool):
+            fused = (
+                single_view
+                and pinhole
+                and self.ba.robust_kernel is None
+                and not self.optimize_rig_rotation
+                and self.sparse_tracks.name == "dummy"
+            )
+        if self.ba.intrinsics_prior is not None and not fused:
+            raise ValueError("slam.ba.intrinsics_prior requires the fused bundle adjustment.")
+        return fused

@@ -24,10 +24,13 @@ from vipe.config.pipeline import (
     OutputConfig,
     PanoramaInitConfig,
     PanoramaPipelineConfig,
+    Pi4PriorConfig,
     PostConfig,
+    PriorConfig,
+    ViPE4DPipelineConfig,
     VirtualCameraConfig,
 )
-from vipe.config.slam import BAConfig, SLAMConfig, SparseTracksConfig
+from vipe.config.slam import BAConfig, IntrinsicsPriorConfig, SLAMConfig, SparseTracksConfig
 from vipe.config.streams import BaseStreamListConfig, FrameDirStreamListConfig, RawMP4StreamListConfig
 from vipe.config.vipe import ViPEConfig
 from vipe.metrictrail.calibration.config import SharedKCalibrationConfig
@@ -61,9 +64,12 @@ MODEL_SECTIONS: list[tuple[str, list[type[BaseConfigSchema]]]] = [
             OutputConfig,
             DefaultPipelineConfig,
             PanoramaPipelineConfig,
+            PriorConfig,
+            Pi4PriorConfig,
+            ViPE4DPipelineConfig,
         ],
     ),
-    ("SLAM", [SLAMConfig, BAConfig, SparseTracksConfig]),
+    ("SLAM", [SLAMConfig, BAConfig, IntrinsicsPriorConfig, SparseTracksConfig]),
     (
         "MetricTrail",
         [
@@ -92,11 +98,13 @@ PIPELINE_PURPOSES = {
     "static_vda": "Default pipeline without instance segmentation, using static VDA alignment.",
     "wide_angle": "Default pipeline configured for wide-angle or fisheye input.",
     "panorama": "Panorama pipeline that projects 360-degree frames into virtual perspective views.",
+    "vipe4d": "ViPE4D: camera poses, intrinsics, depth and 3D point tracks of dynamic scenes from a feed-forward "
+    "4D prior (pipeline.prior.model, pi4 by default) and dense bundle adjustment.",
     "metrictrail": "MetricTrail: RGB-only shared intrinsics, per-frame MoGe-2 metric depth and DINO-fused DPVO; "
     "full sequence by default, backend presets via slam@pipeline.slam=metrictrail_{local,gba,gba_refine}.",
 }
 PIPELINE_PRESET_ORDER = ["default", "dav3", "lyra", "no_vda", "static_vda", "wide_angle", "panorama"]
-PIPELINE_PRESET_ORDER += ["metrictrail"]
+PIPELINE_PRESET_ORDER += ["metrictrail", "vipe4d"]
 
 
 def _escape_table_cell(value: str) -> str:
@@ -240,7 +248,8 @@ def _pipeline_preset_table() -> str:
         )
         pipeline = config.pipeline
         dumped = pipeline.model_dump()
-        camera = _select(dumped, "init.camera_type") or "panorama"
+        default_camera = "panorama" if isinstance(pipeline, PanoramaPipelineConfig) else "pinhole"
+        camera = _select(dumped, "init.camera_type") or default_camera
         lines.append(
             "| "
             + " | ".join(

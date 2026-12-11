@@ -26,6 +26,7 @@ These are the pipeline values accepted by `pipeline=...` in Hydra overrides and 
 | `wide_angle` | Default pipeline configured for wide-angle or fisheye input. | `DefaultAnnotationPipeline` | `mei` | `unidepth-l` | `null` |
 | `panorama` | Panorama pipeline that projects 360-degree frames into virtual perspective views. | `PanoramaAnnotationPipeline` | `panorama` | `null` | `null` |
 | `metrictrail` | MetricTrail: RGB-only shared intrinsics, per-frame MoGe-2 metric depth and DINO-fused DPVO; full sequence by default, backend presets via slam@pipeline.slam=metrictrail_{local,gba,gba_refine}. | `MetricTrailPipeline` | `pinhole` | `moge2-l` | `null` |
+| `vipe4d` | ViPE4D: camera poses, intrinsics, depth and 3D point tracks from a feed-forward 4D prior (pipeline.prior.model, pi4 by default) and dense bundle adjustment. | `ViPE4DPipeline` | `pinhole` | `null` | `null` |
 | `pose_only` |  | `PoseOnlyAnnotationPipeline` | `pinhole` | `moge2-l` | `null` |
 | `pose_only_long` |  | `PoseOnlyLongAnnotationPipeline` | `pinhole` | `moge2-l` | `null` |
 
@@ -47,7 +48,7 @@ Top-level ViPE runtime configuration.
 | Field | Type | Default | Constraints | Description |
 | --- | --- | --- | --- | --- |
 | `streams` | RawMP4StreamListConfig \| FrameDirStreamListConfig | required | - | Input stream list that supplies videos or frame directories to process. |
-| `pipeline` | DefaultPipelineConfig \| PoseOnlyPipelineConfig \| PoseOnlyLongPipelineConfig \| PanoramaPipelineConfig \| MetricTrailPipelineConfig | required | - | Annotation pipeline and all pipeline-specific runtime options. |
+| `pipeline` | DefaultPipelineConfig \| PoseOnlyPipelineConfig \| PoseOnlyLongPipelineConfig \| PanoramaPipelineConfig \| ViPE4DPipelineConfig \| MetricTrailPipelineConfig | required | - | Annotation pipeline and all pipeline-specific runtime options. |
 
 ## Input Streams
 
@@ -181,6 +182,41 @@ Annotation pipeline for 360-degree panorama videos.
 | `output` | OutputConfig | required | - | Output artifact and visualization configuration. |
 | `post` | PostConfig | required | - | Panorama depth estimation and post-processing configuration. |
 
+### PriorConfig
+
+Feed-forward 4D prior of the ViPE4D pipeline.
+
+| Field | Type | Default | Constraints | Description |
+| --- | --- | --- | --- | --- |
+| `model` | str | required | - | 4D prior that provides depth, dynamic mask, cameras and tracks. Supported: pi4. |
+| `cache_dir` | str \| null | `null` | - | Directory of the prior's cached outputs, one child per video. Defaults to <output.path>/<model>. |
+| `image_size` | int | `512` | >= 16 | Longer image side, in pixels, at which the prior runs. Larger videos are downscaled to it first. |
+| `query_stride` | int | `16` | >= 1 | Pixel stride of the first-frame grid whose points are tracked. |
+| `pi4` | Pi4PriorConfig | required | - | Options read when model is pi4. |
+
+### Pi4PriorConfig
+
+Options of the Pi4 prior, which runs once per video in its own Python environment.
+
+| Field | Type | Default | Constraints | Description |
+| --- | --- | --- | --- | --- |
+| `python` | str \| null | `null` | - | Python executable of the Pi4 environment. Defaults to PI4_PYTHON. |
+| `root` | str \| null | `null` | - | Path to the Pi4 checkout. Defaults to PI4_ROOT. |
+| `weights` | str \| null | `null` | - | Pi4 checkpoint path or model id. Defaults to PI4_CHECKPOINT. |
+
+### ViPE4DPipelineConfig
+
+Camera poses, intrinsics, depth and 3D point tracks of dynamic scenes from a 4D prior and dense BA.
+
+| Field | Type | Default | Constraints | Description |
+| --- | --- | --- | --- | --- |
+| `instance` | `vipe.pipeline.vipe4d.ViPE4DPipeline` | required | fixed `vipe.pipeline.vipe4d.ViPE4DPipeline` | Implementation class for the ViPE4D pipeline. |
+| `prior` | PriorConfig | required | - | 4D prior configuration. |
+| `slam` | SLAMConfig | required | - | SLAM and bundle-adjustment configuration. |
+| `fallback` | bool | required | - | Export the prior's cameras when the bundle-adjusted cameras fail their consistency checks. |
+| `tracks` | bool | required | - | Export world-frame 3D point tracks. |
+| `output` | OutputConfig | required | - | Output artifact and visualization configuration. |
+
 ## SLAM
 
 ### SLAMConfig
@@ -229,6 +265,7 @@ Bundle-adjustment solver and robust loss options.
 | `fused` | bool \| `auto` | required | - | Use the fused CUDA bundle-adjustment path. "auto" enables it automatically when the pipeline layout is compatible (single-view pinhole, no robust kernel, no rig-rotation optimization, no sparse tracks) and falls back to the generic solver otherwise; an explicit true forces the fused path and raises on unsupported layouts. |
 | `solver` | `legacy` \| `fused_v2` | `legacy` | choices `legacy` \| `fused_v2` | Which fused-BA kernel implementation to use when `fused` selects the fused path. "legacy" (default) is the original host-assembled Eigen/SimplicialLLT-backed solver and is unaffected by this option. "fused_v2" is an opt-in, device-resident solver (GPU block assembly + GPU Cholesky, no host round-trips) that produces numerically equivalent results with lower latency. Every existing config defaults to legacy. |
 | `intrinsics_damping_scale` | float | required | > 0.0 | Multiplier for damping applied to optimized camera intrinsics. |
+| `intrinsics_prior` | IntrinsicsPriorConfig \| null | `null` | - | Gaussian prior on the focal length and principal point optimized by the fused bundle adjustment, centered on the intrinsics SLAM starts from. Set to null (default) for no prior. |
 | `robust_kernel` | `huber` \| `tukey` \| `gnc_tls` \| null | required | - | Robust loss for dense-flow residuals. Set to null for L2 residuals. |
 | `robust_kernel_threshold` | float | required | > 0.0 | Robust-kernel threshold in 1/8-resolution feature-map pixels. |
 | `gnc_mu_init` | float | required | > 0.0 | Initial mu value for the GNC-TLS robust-kernel schedule. |
@@ -236,6 +273,16 @@ Bundle-adjustment solver and robust loss options.
 | `gnc_mu_max` | float | required | > 0.0 | Maximum mu value for GNC-TLS. |
 | `gnc_n_mu_steps` | int | required | >= 1 | Number of GNC-TLS continuation steps. |
 | `gnc_gn_iters_per_mu` | int | required | >= 1 | Number of Gauss-Newton iterations to run for each GNC-TLS mu value. |
+
+### IntrinsicsPriorConfig
+
+Gaussian prior that keeps optimized intrinsics close to the intrinsics SLAM starts from.
+
+| Field | Type | Default | Constraints | Description |
+| --- | --- | --- | --- | --- |
+| `sigma_focal` | float | required | > 0.0 | Standard deviation of the log focal length. |
+| `sigma_center` | float | required | > 0.0 | Standard deviation of the principal point, as a fraction of the focal length. |
+| `energy_scale` | float | required | > 0.0 | Weight of the bundle-adjustment energy against the prior (inverse residual variance). |
 
 ### SparseTracksConfig
 

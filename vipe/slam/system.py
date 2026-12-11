@@ -167,7 +167,8 @@ class SLAMSystem:
             if frame_data.metric_depth is not None:
                 disp_sens = frame_data.metric_depth[3::8, 3::8]
                 disp_sens = torch.where(disp_sens > 0, disp_sens.reciprocal(), disp_sens)
-                assert not self.config.optimize_intrinsics
+                # Stream depth is not re-estimated when intrinsics change, a keyframe depth model would overwrite it.
+                assert not self.config.optimize_intrinsics or self.metric_depth is None
                 self.buffer.disps_sens[kf_idx, view_idx] = disp_sens
 
             if frame_data.pose is not None and phase == 1:
@@ -176,6 +177,14 @@ class SLAMSystem:
         if phase == 1:
             self.buffer.update_disps_sens(self.metric_depth, frame_idx=kf_idx)
         self.buffer.n_frames += 1
+
+    def _initialize_from_prior(self, prior_poses: SE3) -> None:
+        n = self.buffer.n_frames
+        w2c = prior_poses.inv().data.to(self.device)
+        self.buffer.poses[:n] = w2c[self.buffer.tstamp[:n].long()]
+        disps_sens = self.buffer.disps_sens[:n]
+        valid = torch.isfinite(disps_sens) & (disps_sens > 0)
+        self.buffer.disps[:n] = torch.where(valid, disps_sens, self.buffer.disps[:n])
 
     def _log_final(self, video_streams: list[VideoStream], filled_return: FilledReturn):
         trajectory = filled_return.poses.inv()
@@ -225,7 +234,13 @@ class SLAMSystem:
         video_streams: list[VideoStream],
         rig: SE3 | None = None,
         camera_type: CameraType = CameraType.PINHOLE,
+        prior_poses: SE3 | None = None,
     ) -> SLAMOutput:
+        """
+        Args:
+            prior_poses: per-frame camera-to-world poses. When the frontend never initializes, the global BA
+                starts from them and from the stream's metric depth.
+        """
         assert len(video_streams) > 0
         resizers = [StandardResizeStreamProcessor() for _ in video_streams]
         video_streams = [
@@ -289,6 +304,9 @@ class SLAMSystem:
         # Tracks can be determined earlier since it's fixed after frontend.
         if self.visualize:
             self.buffer.log_tracks()
+
+        if prior_poses is not None and not self.frontend.is_initialized:
+            self._initialize_from_prior(prior_poses)
 
         # Run the backend to perform a global BA over the keyframes.
         self.backend.run(7, log=self.visualize)

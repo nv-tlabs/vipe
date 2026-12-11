@@ -1,0 +1,44 @@
+defaults:
+  - /slam: default
+
+instance: vipe.pipeline.vipe4d.ViPE4DPipeline
+
+# Feed-forward 4D prior
+prior:
+  model: pi4
+  # null caches under <output.path>/<model>
+  cache_dir: null
+  image_size: 512
+  query_stride: 16
+  # Pi4 runs in its own Python environment; null falls back to PI4_PYTHON / PI4_ROOT / PI4_CHECKPOINT
+  pi4:
+    python: null
+    root: null
+    weights: null
+
+slam:
+  buffer: 1536
+  # Depth, dynamic mask and initial intrinsics come from the prior
+  keyframe_depth: null
+  optimize_intrinsics: true
+  ba:
+    intrinsics_prior:
+      sigma_focal: 0.3
+      sigma_center: 0.01
+      energy_scale: 400.0
+
+# Export the prior's cameras when the bundle-adjusted cameras fail their checks
+fallback: true
+
+# Export world-frame 3D point tracks
+tracks: true
+
+# Output configs
+output:
+  path: vipe_results/
+  skip_exists: false
+  save_artifacts: true
+  save_slam_map: false
+  save_viz: false
+  viz_downsample: 2
+  viz_attributes: [['rgb', 'instance'], ['depth', 'pcd']]

@@ -177,6 +177,9 @@ class GraphBuffer:
 
         # Used to store the intrinsics used to compute the sensor depth.
         self.last_depth_intrinsics: torch.Tensor | None = None
+        # Center of the Gaussian intrinsics prior, and whether the prior currently holds the focal length.
+        self.intrinsics_prior_center: torch.Tensor | None = None
+        self.focal_frozen: bool = False
 
     @property
     def flattened_disps(self):
@@ -413,7 +416,8 @@ class GraphBuffer:
         optimize_rig_rotation: bool,
         weight_dense_disp: float,
         verbose: bool,
-    ) -> None:
+        probe_intrinsics: torch.Tensor | None = None,
+    ) -> float | None:
         def fail(reason: str) -> None:
             raise RuntimeError(f"Fused BA is enabled, but {reason}. Set ba.fused=false to use the generic BA solver.")
 
@@ -427,6 +431,12 @@ class GraphBuffer:
             fail("the active optimization range is empty")
         if target.shape[0] != ii.shape[0] or weight.shape[0] != ii.shape[0]:
             fail("target/weight edge counts do not match the graph edges")
+
+        probing = probe_intrinsics is not None
+        if self.ba_config.get("intrinsics_prior") is not None and self.intrinsics_prior_center is None:
+            self.intrinsics_prior_center = self.intrinsics[0, :4].clone()
+        if probing or self.focal_frozen:
+            optimize_intrinsics = False
 
         edge_mask = ii != jj
         if not torch.any(edge_mask):
@@ -449,8 +459,12 @@ class GraphBuffer:
         kx = torch.unique(torch.cat([torch.arange(t0, t1, device=self.device), ii]))
         eta = (0.2 * disp_damping[kx] + 1e-7).contiguous()
         intrinsics_scale = 1.0 / 8.0
+        poses, disps, source_intrinsics = self.poses, self.disps[:, 0], self.intrinsics
+        if probing:
+            poses, disps, source_intrinsics = poses.clone(), disps.clone(), source_intrinsics.clone()
+            source_intrinsics[0, :4] = probe_intrinsics
         intrinsics = (
-            self.camera_type.build_camera_model(self.intrinsics)
+            self.camera_type.build_camera_model(source_intrinsics)
             .pinhole()
             .scaled(intrinsics_scale)
             .intrinsics[0]
@@ -469,8 +483,8 @@ class GraphBuffer:
         fused_ba_fn = slam_ext.ba_extended_v2 if self.ba_config.get("solver", "legacy") == "fused_v2" else slam_ext.ba_extended
         try:
             _, _, ba_energy = fused_ba_fn(
-                self.poses,
-                self.disps[:, 0],
+                poses,
+                disps,
                 intrinsics,
                 self.disps_sens[:, 0],
                 target,
@@ -499,11 +513,120 @@ class GraphBuffer:
                 "Rebuild the extension or run with VIPE_EXT_JIT=1."
             ) from exc
 
+        if probing:
+            return float(ba_energy[-1].item())
+
         if verbose:
             logger.info(f"BA iters = {n_iters}, energy: {ba_energy[0].item()} -> {ba_energy[-1].item()}")
 
         if optimize_intrinsics:
+            focal = self.intrinsics[0, :2].clone()
             self.intrinsics[0, :4] = intrinsics / intrinsics_scale
+            if self.ba_config.get("intrinsics_prior") is not None and (
+                not torch.isfinite(self.intrinsics[0, :2]).all() or bool((self.intrinsics[0, :2] <= 1.0).any())
+            ):
+                self.intrinsics[0, :2] = focal
+        return None
+
+    def intrinsics_prior_step(
+        self,
+        target: torch.Tensor,
+        weight: torch.Tensor,
+        disp_damping: torch.Tensor,
+        ii: torch.Tensor,
+        jj: torch.Tensor,
+        t0: int,
+        t1: int,
+    ) -> None:
+        """
+        One MAP Newton step on (log f, cx, cy) under the Gaussian prior ``ba.intrinsics_prior``.
+        The BA energy is profiled around the current intrinsics with short BA runs on copies of the state.
+        The focal length is left to the fused kernel while the profiled curvature exceeds the prior precision,
+        and is held by the prior otherwise.
+        """
+        prior = self.ba_config.get("intrinsics_prior")
+        if prior is None or self.intrinsics_prior_center is None:
+            return
+        center = self.intrinsics_prior_center
+        f0 = float(torch.sqrt(center[0] * center[1]))
+        lam_focal = 1.0 / (prior.energy_scale * prior.sigma_focal**2)
+        lam_center = 1.0 / (prior.energy_scale * (prior.sigma_center * f0) ** 2)
+        lam = [lam_focal, lam_center, lam_center]
+        # Probe half-widths and step limits in (log f, px, px); BA iterations per probe.
+        delta, max_step, n_iters = [0.01, 1.0, 1.0], [0.1, 1.0, 1.0], 4
+
+        def probe(k4: torch.Tensor, n_iters: int = n_iters) -> float:
+            energy = self._fused_ba(
+                target,
+                weight,
+                disp_damping,
+                ii,
+                jj,
+                t0,
+                t1,
+                n_iters,
+                pose_damping=1e-5,
+                pose_ep=1e-2,
+                motion_only=False,
+                limited_disp=False,
+                optimize_intrinsics=False,
+                optimize_rig_rotation=False,
+                weight_dense_disp=0.001,
+                verbose=True,
+                probe_intrinsics=k4,
+            )
+            return unpack_optional(energy)
+
+        k4 = self.intrinsics[0, :4].clone()
+
+        def moved(step: list[float]) -> torch.Tensor:
+            k = k4.clone()
+            k[:2] = k4[:2] * float(np.exp(step[0]))
+            k[2] += step[1]
+            k[3] += step[2]
+            return k
+
+        def penalty(offset: list[float]) -> float:
+            return 0.5 * sum(a * o**2 for a, o in zip(lam, offset))
+
+        offset = [
+            float(np.log(float(torch.sqrt(k4[0] * k4[1])) / f0)),
+            float(k4[2] - center[2]),
+            float(k4[3] - center[3]),
+        ]
+        e0 = probe(k4)
+        if not np.isfinite(e0):
+            return
+        steps = [0.0, 0.0, 0.0]
+        for axis in range(3):
+            d = [0.0, 0.0, 0.0]
+            d[axis] = delta[axis]
+            e_plus = probe(moved(d))
+            d[axis] = -delta[axis]
+            e_minus = probe(moved(d))
+            if not (np.isfinite(e_plus) and np.isfinite(e_minus)):
+                continue
+            curvature = (e_plus + e_minus - 2.0 * e0) / (delta[axis] * delta[axis])
+            gradient = (e_plus - e_minus) / (2.0 * delta[axis])
+            step = -(gradient + lam[axis] * offset[axis]) / (max(curvature, 0.0) + lam[axis])
+            if axis == 0:
+                self.focal_frozen = bool(curvature <= lam[axis])
+                if not self.focal_frozen:
+                    step = 0.0
+            steps[axis] = max(-max_step[axis], min(max_step[axis], step))
+
+        for _ in range(2):
+            if not any(abs(step) > 0 for step in steps):
+                break
+            new = moved(steps)
+            far = abs(steps[0]) > 2.0 * delta[0]
+            e1 = probe(new, 3 * n_iters if far else n_iters)
+            e_ref = probe(k4, 3 * n_iters) if far else e0
+            new_offset = [o + s for o, s in zip(offset, steps)]
+            if np.isfinite(e1) and float(new[0]) > 1.0 and e1 + penalty(new_offset) <= e_ref + penalty(offset):
+                self.intrinsics[0, :4] = new
+                break
+            steps = [0.5 * step for step in steps]
 
     def expand_tracks_edges(self, ii: torch.Tensor, tracks_length: int):
         iis = [ii] * (tracks_length - 1)

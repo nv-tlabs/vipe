@@ -75,8 +75,8 @@ class SparseBlockMatrix:
                     other_inds.append(j)
 
         return (
-            torch.tensor(self_inds).to(other_i_inds.device),
-            torch.tensor(other_inds).to(other_i_inds.device),
+            torch.tensor(self_inds, dtype=torch.long, device=other_i_inds.device),
+            torch.tensor(other_inds, dtype=torch.long, device=other_i_inds.device),
         )
 
     def ravel(
