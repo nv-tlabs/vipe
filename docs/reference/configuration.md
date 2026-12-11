@@ -26,7 +26,7 @@ These are the pipeline values accepted by `pipeline=...` in Hydra overrides and 
 | `wide_angle` | Default pipeline configured for wide-angle or fisheye input. | `DefaultAnnotationPipeline` | `mei` | `unidepth-l` | `null` |
 | `panorama` | Panorama pipeline that projects 360-degree frames into virtual perspective views. | `PanoramaAnnotationPipeline` | `panorama` | `null` | `null` |
 | `metrictrail` | MetricTrail: RGB-only shared intrinsics, per-frame MoGe-2 metric depth and DINO-fused DPVO; full sequence by default, backend presets via slam@pipeline.slam=metrictrail_{local,gba,gba_refine}. | `MetricTrailPipeline` | `pinhole` | `moge2-l` | `null` |
-| `vipe4d` | ViPE4D: camera poses, intrinsics, depth and 3D point tracks from a feed-forward 4D prior (pipeline.prior.model, pi4 by default) and dense bundle adjustment. | `ViPE4DPipeline` | `pinhole` | `null` | `null` |
+| `vipe4d` | ViPE4D: camera poses, intrinsics, depth and 3D point tracks of dynamic scenes from a feed-forward 4D prior (pipeline.prior.model, pi4 by default) and dense bundle adjustment. | `ViPE4DPipeline` | `pinhole` | `null` | `null` |
 | `pose_only` |  | `PoseOnlyAnnotationPipeline` | `pinhole` | `moge2-l` | `null` |
 | `pose_only_long` |  | `PoseOnlyLongAnnotationPipeline` | `pinhole` | `moge2-l` | `null` |
 

@@ -20,15 +20,25 @@ ViPE estimates camera intrinsics, camera motion, and dense near-metric depth map
 ## News
 - **2026/12**: 🚀🚀🚀 Released **ViPE4D** (`vipe4d` pipeline): camera poses, intrinsics, depth and point tracks from a feed-forward 4D prior and dense bundle adjustment. The prior is selected with `pipeline.prior.model`. [Pi4](https://github.com/yyfz/Pi4) (`pi4`) is now supported. We summarize the pose and tracking results here:
 
-  | Pose ATE (cm) / RPEt (cm) / RPEr (deg)| ViPE | Pi4 | ViPE4D |
-  |---|---:|---:|---:|
-  | Sintel | 5.23 / 2.56 / 0.218 | 3.14 / 1.64 / 0.250 | **2.16** / **0.95** / **0.164** |
-  | Wild-SLAM MoCap | 2.27 / 0.17 / 0.259 | 1.19 / 0.50 / 0.263 | **0.37** / **0.15** / **0.258** |
+  **Camera pose**
 
-  | 3D tracking APD / AJ / EPE (cm)| Pi4 | ViPE4D |
-  |---|---:|---:|
-  | ADT | 74.59 / 66.90 / 5.72 | **77.11 / 69.33** / **5.05** |
-  | PStudio | 63.33 / 54.85 / 11.33 | **65.26 / 56.75** / **8.80** |
+  | Dataset | Method | ATE (cm) ↓ | RPEₜ (cm) ↓ | RPEᵣ (°) ↓ |
+  |:--------|:-------|-----------:|------------:|-----------:|
+  | Sintel | ViPE | 5.23 | 2.56 | 0.218 |
+  | | Pi4 | 3.14 | 1.64 | 0.250 |
+  | | ViPE4D | **2.16** | **0.95** | **0.164** |
+  | Wild-SLAM MoCap | ViPE | 2.27 | 0.17 | 0.259 |
+  | | Pi4 | 1.19 | 0.50 | 0.263 |
+  | | ViPE4D | **0.37** | **0.15** | **0.258** |
+
+  **3D point tracking**
+
+  | Dataset | Method | APD ↑ | AJ ↑ | EPE (cm) ↓ |
+  |:--------|:-------|------:|-----:|-----------:|
+  | ADT | Pi4 | 74.59 | 66.90 | 5.72 |
+  | | ViPE4D | **77.11** | **69.33** | **5.05** |
+  | PStudio | Pi4 | 63.33 | 54.85 | 11.33 |
+  | | ViPE4D | **65.26** | **56.75** | **8.80** |
 
 - **2026/11**: Add support to run [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) for both ViPE and ViPE-Long. The inference speed is around 16 FPS for Depth Pro L and 14 FPS for Depth Pro H+, compared with 12 FPS for MoGe-2. We summarize the pose results here:
 
